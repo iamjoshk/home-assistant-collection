@@ -1,1 +1,583 @@
+blueprint:
+  name: Frigate iOS Notifications
+  description: >-
+    Send iOS notifications with Frigate snapshots for matching review events.
+    Configure Frigate cameras, iOS notify service names, labels, zones, cooldown,
+    delays, and optional final updates.
 
+    Based on SgtBatten's Frigate Notification blueprint. Stripped down for iOS only.
+  domain: automation
+  input:
+    cameras:
+      name: Frigate cameras
+      description: Camera entities whose Frigate events should trigger notifications.
+      selector:
+        entity:
+          domain: camera
+          multiple: true
+    notify_services:
+      name: iOS notify services
+      description: >-
+        Enter the exact service names, such as notify.mobile_app_iphone. Separate
+        multiple services with commas.
+      selector:
+        text: {}
+    frigate_base_url:
+      name: Home Assistant external URL
+      description: >-
+        The externally reachable Home Assistant URL used by iOS to load Frigate
+        snapshots and clips. Include the scheme, for example https://123...xyz.ui.nabu.casa.
+      selector:
+        text:
+          type: url
+    severities:
+      name: Frigate severities
+      description: Send alerts for these Frigate review severities.
+      default:
+        - alert
+      selector:
+        select:
+          options:
+            - alert
+            - detection
+          multiple: true
+    labels:
+      name: Object labels
+      description: >-
+        Comma-separated Frigate object labels to notify about. Leave empty to
+        match all labels.
+      default: person
+      selector:
+        text: {}
+    zones:
+      name: Zones
+      description: >-
+        Optional comma-separated Frigate zones. Leave empty to match any zone.
+      default: ""
+      selector:
+        text: {}
+    cooldown:
+      name: Cooldown
+      description: Minimum seconds between notifications from this automation.
+      default: 60
+      selector:
+        number:
+          min: 0
+          max: 3600
+          step: 1
+          unit_of_measurement: seconds
+          mode: box
+    initial_delay:
+      name: Initial notification delay
+      description: Seconds to wait before sending the initial notification.
+      default: 0
+      selector:
+        number:
+          min: 0
+          max: 15
+          step: 1
+          unit_of_measurement: seconds
+          mode: box
+    final_update:
+      name: Final update
+      description: >-
+        Send another notification after Frigate marks the review event as ended,
+        using the selected Final update image. Critical iOS notifications may
+        appear as a second notification instead of replacing the first.
+      default: false
+      selector:
+        boolean: {}
+    final_update_delay:
+      name: Final update delay
+      description: Seconds to wait after the event ends before sending the final update.
+      default: 5
+      selector:
+        number:
+          min: 0
+          max: 20
+          step: 1
+          unit_of_measurement: seconds
+          mode: box
+    event_timeout:
+      name: Event update timeout
+      description: >-
+        Maximum minutes to wait for the next matching Frigate update while
+        waiting for the event to end. Used only when Final update is enabled.
+      default: 2
+      selector:
+        number:
+          min: 1
+          max: 90
+          step: 1
+          unit_of_measurement: minutes
+          mode: box
+    ios_interruption_level:
+      name: iOS interruption level
+      description: >-
+        Choose how prominently iOS presents the notification. Critical alerts
+        require Critical Alerts permission for the Home Assistant app. iOS does
+        not support grouping or replacing critical notifications.
+      default: critical
+      selector:
+        select:
+          options:
+            - passive
+            - active
+            - time-sensitive
+            - critical
+    critical_alert_volume:
+      name: Critical alert volume
+      description: >-
+        Volume percentage for critical alerts. Used only when the interruption
+        level is critical. Set to 0 for no sound.
+      default: 100
+      selector:
+        number:
+          min: 0
+          max: 100
+          step: 5
+          unit_of_measurement: "%"
+          mode: slider
+    notification_title:
+      name: Notification title
+      description: >-
+        Template for the notification title. Use {{ camera }} for the Frigate
+        camera name.
+      default: "{{ camera }} Frigate alert"
+      selector:
+        template: {}
+    include_sublabel:
+      name: Include Frigate sublabel
+      description: >-
+        Append Frigate's sublabel to the default notification message when
+        available. Custom message templates can use {{ sublabels }}.
+      default: false
+      selector:
+        boolean: {}
+    notification_message:
+      name: Notification message
+      description: >-
+        Template for the notification message. Use {{ label }} for the
+        normalized object label and {{ sublabels }} for Frigate sublabels.
+        The default appends sublabels when enabled.
+      default: >-
+        {{ label if label else 'Activity detected' }}{% if include_sublabel
+        and sublabels %} ({{ sublabels }}){% endif %}
+      selector:
+        template: {}
+    notification_tap_url:
+      name: Notification tap URL
+      description: URL or Home Assistant path to open when the notification is tapped.
+      default: /ccab4aaf_frigate/ingress
+      selector:
+        text: {}
+    notification_attachment:
+      name: Initial notification image
+      description: >-
+        Choose the image or GIF attached to the initial notification. Snapshot
+        options require snapshots to be enabled in Frigate.
+      default: "{{ snapshot_url }}"
+      selector:
+        select:
+          options:
+            - label: Snapshot
+              value: "{{ snapshot_url }}"
+            - label: Snapshot with bounding box
+              value: "{{ snapshot_url }}?bbox=1"
+            - label: Review GIF
+              value: "{{ frigate_base_url.rstrip('/') }}/api/frigate/notifications/{{ review_id }}/review_preview.gif"
+            - label: Event GIF
+              value: "{{ frigate_base_url.rstrip('/') }}/api/frigate/notifications/{{ detection_id }}/event_preview.gif"
+          custom_value: true
+    final_update_attachment:
+      name: Final update image
+      description: >-
+        Used only when Final update is enabled. Select Same as initial to reuse
+        the first image, or choose a GIF to attach the completed event preview.
+      default: same_as_initial
+      selector:
+        select:
+          options:
+            - label: Same as initial
+              value: same_as_initial
+            - label: Snapshot
+              value: "{{ snapshot_url }}"
+            - label: Snapshot with bounding box
+              value: "{{ snapshot_url }}?bbox=1"
+            - label: Review GIF
+              value: "{{ frigate_base_url.rstrip('/') }}/api/frigate/notifications/{{ review_id }}/review_preview.gif"
+            - label: Event GIF
+              value: "{{ frigate_base_url.rstrip('/') }}/api/frigate/notifications/{{ detection_id }}/event_preview.gif"
+          custom_value: true
+    notification_group:
+      name: Notification group
+      description: >-
+        Optional template for visually grouping notifications. iOS does not
+        group critical notifications.
+      default: ""
+      selector:
+        template: {}
+    notification_tag:
+      name: Notification tag
+      description: >-
+        Template used to replace an earlier notification with the same tag.
+        Defaults to a unique tag per Frigate event. iOS does not replace
+        critical notifications.
+      default: "{{ detection_id }}"
+      selector:
+        template: {}
+    button_1_title:
+      name: Button 1 title
+      description: Leave the title or URL blank to hide this button.
+      default: ""
+      selector:
+        text: {}
+    button_1_url:
+      name: Button 1 URL
+      description: Choose None to omit this button, or select a destination or enter a custom URL.
+      default: ""
+      selector:
+        select:
+          options:
+            - label: None
+              value: ""
+            - label: View Clip
+              value: "{{ frigate_base_url.rstrip('/') }}/api/frigate/notifications/{{ detection_id }}/{{ camera }}/clip.mp4"
+            - label: View Clip (iOS)
+              value: "{{ frigate_base_url.rstrip('/') }}/api/frigate/notifications/{{ detection_id }}/{{ camera }}/master.m3u8"
+            - label: View Review GIF
+              value: "{{ frigate_base_url.rstrip('/') }}/api/frigate/notifications/{{ review_id }}/review_preview.gif"
+            - label: View Event GIF
+              value: "{{ frigate_base_url.rstrip('/') }}/api/frigate/notifications/{{ detection_id }}/event_preview.gif"
+            - label: View Snapshot
+              value: "{{ snapshot_url }}"
+            - label: Open Home Assistant
+              value: /lovelace
+            - label: Open Frigate
+              value: /ccab4aaf_frigate/ingress
+            - label: Custom Action
+              value: "custom-{{ this.entity_id }}"
+          custom_value: true
+    button_2_title:
+      name: Button 2 title
+      description: Leave the title or URL blank to hide this button.
+      default: ""
+      selector:
+        text: {}
+    button_2_url:
+      name: Button 2 URL
+      description: Choose None to omit this button, or select a destination or enter a custom URL.
+      default: ""
+      selector:
+        select:
+          options:
+            - label: None
+              value: ""
+            - label: View Clip
+              value: "{{ frigate_base_url.rstrip('/') }}/api/frigate/notifications/{{ detection_id }}/{{ camera }}/clip.mp4"
+            - label: View Clip (iOS)
+              value: "{{ frigate_base_url.rstrip('/') }}/api/frigate/notifications/{{ detection_id }}/{{ camera }}/master.m3u8"
+            - label: View Review GIF
+              value: "{{ frigate_base_url.rstrip('/') }}/api/frigate/notifications/{{ review_id }}/review_preview.gif"
+            - label: View Event GIF
+              value: "{{ frigate_base_url.rstrip('/') }}/api/frigate/notifications/{{ detection_id }}/event_preview.gif"
+            - label: View Snapshot
+              value: "{{ snapshot_url }}"
+            - label: Open Home Assistant
+              value: /lovelace
+            - label: Open Frigate
+              value: /ccab4aaf_frigate/ingress
+            - label: Custom Action
+              value: "custom-{{ this.entity_id }}"
+          custom_value: true
+    button_3_title:
+      name: Button 3 title
+      description: Leave the title or URL blank to hide this button.
+      default: ""
+      selector:
+        text: {}
+    button_3_url:
+      name: Button 3 URL
+      description: Choose None to omit this button, or select a destination or enter a custom URL.
+      default: ""
+      selector:
+        select:
+          options:
+            - label: None
+              value: ""
+            - label: View Clip
+              value: "{{ frigate_base_url.rstrip('/') }}/api/frigate/notifications/{{ detection_id }}/{{ camera }}/clip.mp4"
+            - label: View Clip (iOS)
+              value: "{{ frigate_base_url.rstrip('/') }}/api/frigate/notifications/{{ detection_id }}/{{ camera }}/master.m3u8"
+            - label: View Review GIF
+              value: "{{ frigate_base_url.rstrip('/') }}/api/frigate/notifications/{{ review_id }}/review_preview.gif"
+            - label: View Event GIF
+              value: "{{ frigate_base_url.rstrip('/') }}/api/frigate/notifications/{{ detection_id }}/event_preview.gif"
+            - label: View Snapshot
+              value: "{{ snapshot_url }}"
+            - label: Open Home Assistant
+              value: /lovelace
+            - label: Open Frigate
+              value: /ccab4aaf_frigate/ingress
+            - label: Custom Action
+              value: "custom-{{ this.entity_id }}"
+          custom_value: true
+    custom_action_manual:
+      name: Custom button action
+      description: Action sequence to run when a notification button using Custom Action is tapped.
+      default: []
+      selector:
+        action: {}
+
+variables:
+  cameras: !input cameras
+  notify_services_input: !input notify_services
+  notify_services: >-
+    {{ notify_services_input.split(',') | map('trim') |
+    reject('equalto', '') | list }}
+  frigate_base_url: !input frigate_base_url
+  severities: !input severities
+  labels_input: !input labels
+  zones_input: !input zones
+  cooldown_seconds: !input cooldown
+  initial_delay_seconds: !input initial_delay
+  final_update_enabled: !input final_update
+  final_update_delay_seconds: !input final_update_delay
+  event_timeout_minutes: !input event_timeout
+  ios_interruption_level: !input ios_interruption_level
+  critical_alert_volume: !input critical_alert_volume
+  include_sublabel: !input include_sublabel
+  button_1_title: !input button_1_title
+  button_1_url_input: !input button_1_url
+  button_2_title: !input button_2_title
+  button_2_url_input: !input button_2_url
+  button_3_title: !input button_3_title
+  button_3_url_input: !input button_3_url
+  custom_action_id: "custom-{{ this.entity_id }}"
+  camera_names: >-
+    {% set ns = namespace(names=[]) %}
+    {% for entity in cameras %}
+      {% set camera_name = state_attr(entity, 'camera_name') %}
+      {% set name = camera_name if camera_name else entity.split('.')[1] %}
+      {% set ns.names = ns.names + [name | lower | replace(' ', '_')] %}
+    {% endfor %}
+    {{ ns.names }}
+  labels: >-
+    {{ (labels_input | lower).split(',') | map('trim') |
+    reject('equalto', '') | list }}
+  zones: >-
+    {{ (zones_input | lower).split(',') | map('trim') |
+    reject('equalto', '') | list }}
+  event: "{{ trigger.payload_json if trigger.id == 'frigate-event' else {} }}"
+  after: "{{ event.get('after', {}) }}"
+  camera: "{{ after.get('camera', '') | lower }}"
+  severity: "{{ after.get('severity', '') | lower }}"
+  objects: "{{ after.get('data', {}).get('objects', []) }}"
+  sublabels: >-
+    {{ after.get('data', {}).get('sub_labels', []) | unique | list | join(', ') }}
+  normalized_objects: >-
+    {{ objects | map('regex_replace', '-verified$', '') | list }}
+  label: >-
+    {{ normalized_objects | unique | list | join(', ') | title }}
+  event_zones: >-
+    {{ after.get('data', {}).get('zones', []) | map('lower') | list }}
+  detection_id: >-
+    {{ after.get('data', {}).get('detections', []) | first | default('') }}
+  review_id: "{{ after.get('id', '') }}"
+  camera_matches: "{{ camera in camera_names }}"
+  severity_matches: "{{ severity in severities }}"
+  object_matches: >-
+    {{ not labels or labels | select('in', normalized_objects) |
+    list | length > 0 }}
+  zone_matches: >-
+    {{ not zones or zones | select('in', event_zones) |
+    list | length > 0 }}
+  cooldown_passes: >-
+    {{ not this.attributes.last_triggered or
+    (as_timestamp(now()) - as_timestamp(this.attributes.last_triggered)) >=
+    cooldown_seconds }}
+  should_notify: >-
+    {{ trigger.id == 'frigate-event' and detection_id | length > 0 and
+    camera_matches and severity_matches and object_matches and zone_matches
+    and cooldown_passes }}
+  notification_title: "{{ camera }} Frigate alert"
+  notification_message: >-
+    {{ label if label else 'Activity detected' }}
+  started_at: "{{ after.get('start_time', 0) | int(0) }}"
+  snapshot_url: >-
+    {{ frigate_base_url.rstrip('/') }}/api/frigate/notifications/{{ detection_id }}/snapshot.jpg
+  initial_attachment_url: !input notification_attachment
+  final_attachment_choice: !input final_update_attachment
+  final_attachment_url: >-
+    {{ initial_attachment_url if final_attachment_choice == 'same_as_initial'
+    else final_attachment_choice }}
+  notification_actions: >-
+    {% set ns = namespace(actions=[]) %}
+    {% if button_1_title | trim and button_1_url_input | trim %}
+      {% if button_1_url_input == custom_action_id %}
+        {% set ns.actions = ns.actions + [{
+          'action': custom_action_id,
+          'title': button_1_title
+        }] %}
+      {% else %}
+        {% set ns.actions = ns.actions + [{
+          'action': 'URI',
+          'title': button_1_title,
+          'uri': button_1_url_input
+        }] %}
+      {% endif %}
+    {% endif %}
+    {% if button_2_title | trim and button_2_url_input | trim %}
+      {% if button_2_url_input == custom_action_id %}
+        {% set ns.actions = ns.actions + [{
+          'action': custom_action_id,
+          'title': button_2_title
+        }] %}
+      {% else %}
+        {% set ns.actions = ns.actions + [{
+          'action': 'URI',
+          'title': button_2_title,
+          'uri': button_2_url_input
+        }] %}
+      {% endif %}
+    {% endif %}
+    {% if button_3_title | trim and button_3_url_input | trim %}
+      {% if button_3_url_input == custom_action_id %}
+        {% set ns.actions = ns.actions + [{
+          'action': custom_action_id,
+          'title': button_3_title
+        }] %}
+      {% else %}
+        {% set ns.actions = ns.actions + [{
+          'action': 'URI',
+          'title': button_3_title,
+          'uri': button_3_url_input
+        }] %}
+      {% endif %}
+    {% endif %}
+    {{ ns.actions }}
+
+triggers:
+  - trigger: mqtt
+    topic: frigate/reviews
+    payload: new
+    value_template: "{{ value_json['type'] }}"
+    id: frigate-event
+  - trigger: event
+    event_type: mobile_app_notification_action
+    event_data:
+      action: "custom-{{ this.entity_id }}"
+    id: custom-action
+
+conditions:
+  - condition: template
+    value_template: "{{ trigger.id == 'custom-action' or should_notify }}"
+
+actions:
+  - choose:
+      - conditions:
+          - condition: trigger
+            id: custom-action
+        sequence: !input custom_action_manual
+      - conditions:
+          - condition: trigger
+            id: frigate-event
+        sequence:
+          - if:
+              - condition: template
+                value_template: "{{ initial_delay_seconds > 0 }}"
+            then:
+              - delay:
+                  seconds: "{{ initial_delay_seconds }}"
+          - repeat:
+              for_each: "{{ notify_services }}"
+              sequence:
+                - action: "{{ repeat.item }}"
+                  data:
+                    title: !input notification_title
+                    message: !input notification_message
+                    data:
+                      image: "{{ initial_attachment_url }}"
+                      tag: !input notification_tag
+                      group: !input notification_group
+                      when: "{{ started_at }}"
+                      url: !input notification_tap_url
+                      push: >-
+                        {% if ios_interruption_level == 'critical' %}
+                          {{ {
+                            'interruption-level': ios_interruption_level,
+                            'sound': {
+                              'name': 'default',
+                              'critical': 1,
+                              'volume': (critical_alert_volume | float / 100)
+                            }
+                          } }}
+                        {% else %}
+                          {{ {'interruption-level': ios_interruption_level} }}
+                        {% endif %}
+                      actions: "{{ notification_actions }}"
+          - if:
+              - condition: template
+                value_template: "{{ final_update_enabled }}"
+            then:
+              - repeat:
+                  sequence:
+                    - wait_for_trigger:
+                        - trigger: mqtt
+                          topic: frigate/reviews
+                          payload: "{{ review_id }}"
+                          value_template: "{{ value_json['after']['id'] }}"
+                      timeout:
+                        minutes: "{{ event_timeout_minutes }}"
+                      continue_on_timeout: false
+                  until:
+                    - condition: template
+                      value_template: "{{ wait.trigger.payload_json.get('type') == 'end' }}"
+              - variables:
+                  final_event: "{{ wait.trigger.payload_json }}"
+                  final_after: "{{ final_event.get('after', {}) }}"
+                  camera: "{{ final_after.get('camera', camera) | lower }}"
+                  objects: "{{ final_after.get('data', {}).get('objects', objects) }}"
+                  normalized_objects: >-
+                    {{ objects | map('regex_replace', '-verified$', '') | list }}
+                  label: >-
+                    {{ normalized_objects | unique | list | join(', ') | title }}
+                  sublabels: >-
+                    {{ final_after.get('data', {}).get('sub_labels', []) |
+                    unique | list | join(', ') }}
+                  detection_id: >-
+                    {{ final_after.get('data', {}).get('detections', []) |
+                    first | default(detection_id) }}
+                  snapshot_url: >-
+                    {{ frigate_base_url.rstrip('/') }}/api/frigate/notifications/{{ final_after.get('data', {}).get('detections', []) | first | default(detection_id) }}/snapshot.jpg
+              - delay:
+                  seconds: "{{ final_update_delay_seconds }}"
+              - repeat:
+                  for_each: "{{ notify_services }}"
+                  sequence:
+                    - action: "{{ repeat.item }}"
+                      data:
+                        title: !input notification_title
+                        message: !input notification_message
+                        data:
+                          image: "{{ final_attachment_url }}"
+                          tag: !input notification_tag
+                          group: !input notification_group
+                          when: "{{ started_at }}"
+                          url: !input notification_tap_url
+                          push: >-
+                            {% if ios_interruption_level == 'critical' %}
+                              {{ {
+                                'interruption-level': ios_interruption_level,
+                                'sound': {
+                                  'name': 'default',
+                                  'critical': 1,
+                                  'volume': (critical_alert_volume | float / 100)
+                                }
+                              } }}
+                            {% else %}
+                              {{ {'interruption-level': ios_interruption_level} }}
+                            {% endif %}
+                          actions: "{{ notification_actions }}"
+
+mode: parallel
